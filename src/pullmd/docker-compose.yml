@@ -1,0 +1,153 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # PullMD 3.22.2 by Aeterna Labs turns
+    # web pages and documents into clean
+    # Markdown, in a single container on
+    # this NAS: paste a URL or upload a
+    # file in the web UI, or call the REST
+    # API / MCP endpoint with an API key
+    # you create in Settings. Packaged
+    # from the upstream author's own
+    # Docker Hub image
+    # aeternalabshq/pullmd:3.22.2,
+    # version-pinned for amd64 and arm64
+    # (verified from the Docker Hub and
+    # registry APIs), not latest. One
+    # container, embedded SQLite cache,
+    # no external database or service
+    # needed. The optional upstream
+    # sidecars (Trafilatura, Playwright,
+    # MarkItDown) are NOT included: web
+    # pages use the built-in Readability
+    # extractor, and HTML, text, CSV,
+    # OpenDocument, RTF, email and similar
+    # uploads convert in-process, while
+    # PDF, Office, EPUB, YouTube
+    # transcripts and image/audio tiers
+    # need a sidecar or a provider key
+    # and are unavailable in this
+    # package. Licence: AGPL-3.0-or-later
+    # (upstream LICENSE bundled verbatim
+    # as upstream-LICENSE.txt). The
+    # PullMD name belongs to its owner;
+    # this package runs the unmodified
+    # upstream image under its own name
+    # and does not suggest endorsement
+    # by the upstream author. The icon
+    # is drawn for this package and is
+    # not the upstream logo.
+    image: aeternalabshq/pullmd:3.22.2
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # Runs as the unprivileged user 1000
+    # from the start: the upstream
+    # entrypoint (root chown of /data,
+    # then su-exec to its app user) is
+    # replaced by the wrapper below, so
+    # there is no root phase. /app is
+    # world-readable in the image and
+    # the only write target is the app
+    # data folder mounted at /data.
+    user: "1000:1000"
+    # Everything PullMD stores lives in
+    # the app data folder: cache.db
+    # (conversion cache, history, share
+    # links, the admin account, sessions
+    # and API key hashes) and
+    # admin-password.txt (below).
+    # Deleting the app data folder
+    # deletes them all (disclosed in
+    # all 26 languages).
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__:/data
+    # Web port only (3000 inside the
+    # container, the image's own port):
+    # open http://<NAS>:19018/ and sign
+    # in as admin@localhost with the
+    # generated password below. This is
+    # plain HTTP with no TLS of its own:
+    # keep it on a trusted LAN or behind
+    # your own reverse proxy or VPN, and
+    # do not expose it directly to the
+    # internet. Only this one host port
+    # is published.
+    ports:
+      - "19018:3000"
+    # Authentication: upstream defaults
+    # to no sign-in at all, so this
+    # package turns single-admin mode
+    # on. The admin password is not
+    # packaged: the wrapper below
+    # generates a random one on first
+    # start into admin-password.txt in
+    # the app data folder (mode 600,
+    # never printed to the log) and
+    # passes it to the app only through
+    # its environment, which bootstraps
+    # the admin account on first start.
+    # Open that file with the NAS file
+    # manager and sign in as
+    # admin@localhost; there is no
+    # password-change page upstream, so
+    # protect the app data folder like
+    # a password. Public history is off
+    # and self-signup does not exist in
+    # single-admin mode. Share links
+    # (/s/<id>) stay link-based: anyone
+    # who knows a link can read that
+    # conversion until it expires, so
+    # treat links like passwords.
+    # Third-party API disclosure:
+    # converting a URL makes the NAS
+    # fetch that URL (and its redirects)
+    # from the site you name, resolving
+    # hostnames through your configured
+    # DNS resolver; private, loopback
+    # and metadata addresses are blocked
+    # by the built-in SSRF guard. The
+    # upstream user-agent feed refresh
+    # is disabled (empty
+    # PULLMD_UA_FEED_URL), no sidecar,
+    # provider key, Reddit credential or
+    # OAuth secret is configured, and
+    # no analytics, telemetry or
+    # version check is sent.
+    environment:
+      - PULLMD_AUTH_MODE=single-admin
+      - PULLMD_ADMIN_EMAIL=admin@localhost
+      - DISABLE_PUBLIC_HISTORY=true
+      - PULLMD_UA_FEED_URL=
+      - CACHE_DB=/data/cache.db
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        umask 077
+        if [ ! -s /data/admin-password.txt ]; then
+          head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /data/admin-password.txt
+          chmod 600 /data/admin-password.txt
+          echo "PullMD: generated the admin password in admin-password.txt in the app data folder (mode 600, not printed); sign in as admin@localhost"
+        fi
+        export PULLMD_ADMIN_PASSWORD="$$(cat /data/admin-password.txt)"
+        exec node --max-http-header-size=65536 server.js
+    healthcheck:
+      # Real probe of the app's own
+      # unauthenticated status endpoint
+      # with the image's own wget; it
+      # answers 200 only when the web
+      # stack is up (sidecars report as
+      # not-configured, which is ok).
+      # The proxy variables are unset
+      # first so the probe always stays
+      # on loopback.
+      test: ["CMD-SHELL", "unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY; wget -q -O /dev/null http://127.0.0.1:3000/api/status"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 19018
+    protocol: http
